@@ -39,7 +39,7 @@ internal static partial class TransferInferenceRunner
 
         var rows = new List<string>
         {
-            "evaluation_mode,training_corpus,evaluation_corpus,block,sampled_words,correct_words,covered_words,word_top1_accuracy,word_coverage"
+            "evaluation_mode,training_corpus,evaluation_corpus,block,sampled_words,correct_words,correct_lexical_candidate_words,covered_words,word_top1_accuracy,lexical_candidate_word_top1_accuracy,word_coverage"
         };
 
         PairResult[,] balanced = EvaluateGloballyBalanced(
@@ -295,10 +295,13 @@ internal static partial class TransferInferenceRunner
             IReadOnlyDictionary<string, double> predictions =
                 wordIndex.PredictNext(context, contextWindow);
             string bestPrediction = GetMostLikelyToken(predictions);
+            string bestLexicalPrediction = GetMostLikelyWordToken(predictions);
             string expected = target.Tokens[point.Position];
             bool covered = vocabulary.Contains(expected);
             bool correct = string.Equals(
                 bestPrediction, expected, StringComparison.OrdinalIgnoreCase);
+            bool lexicalCandidateCorrect = string.Equals(
+                bestLexicalPrediction, expected, StringComparison.OrdinalIgnoreCase);
 
             BlockObservation observation = blocks[point.Block];
             observation.Total++;
@@ -309,6 +312,10 @@ internal static partial class TransferInferenceRunner
             if (correct)
             {
                 observation.Correct++;
+            }
+            if (lexicalCandidateCorrect)
+            {
+                observation.CorrectLexicalCandidate++;
             }
         }
 
@@ -385,18 +392,27 @@ internal static partial class TransferInferenceRunner
         internal double Accuracy =>
             Blocks.Sum(block => block.Correct) /
             (double)Math.Max(1, Blocks.Sum(block => block.Total));
+
+        internal double LexicalCandidateAccuracy =>
+            Blocks.Sum(block => block.CorrectLexicalCandidate) /
+            (double)Math.Max(1, Blocks.Sum(block => block.Total));
     }
 
     private sealed class BlockObservation
     {
         internal int Total { get; set; }
         internal int Correct { get; set; }
+        internal int CorrectLexicalCandidate { get; set; }
         internal int Covered { get; set; }
     }
 
     private sealed record ConfidenceInterval(double Lower, double Upper);
     private sealed record Estimate(double Value, ConfidenceInterval Interval);
     private sealed record InferenceSummary(
+        InferenceMetricSummary FullVocabulary,
+        InferenceMetricSummary LexicalCandidates);
+
+    private sealed record InferenceMetricSummary(
         Estimate FictionToFiction,
         Estimate FictionToNonfiction,
         Estimate NonfictionToFiction,
