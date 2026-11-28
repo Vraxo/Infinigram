@@ -17,8 +17,11 @@ internal static partial class TransferInferenceRunner
                 block.ToString(CultureInfo.InvariantCulture),
                 observation.Total.ToString(CultureInfo.InvariantCulture),
                 observation.Correct.ToString(CultureInfo.InvariantCulture),
+                observation.CorrectLexicalCandidate.ToString(CultureInfo.InvariantCulture),
                 observation.Covered.ToString(CultureInfo.InvariantCulture),
                 Ratio(observation.Correct, observation.Total).ToString(
+                    "0.000000", CultureInfo.InvariantCulture),
+                Ratio(observation.CorrectLexicalCandidate, observation.Total).ToString(
                     "0.000000", CultureInfo.InvariantCulture),
                 Ratio(observation.Covered, observation.Total).ToString(
                     "0.000000", CultureInfo.InvariantCulture)));
@@ -45,13 +48,17 @@ internal static partial class TransferInferenceRunner
         report.AppendLine($"- **Context window:** {contextWindow} word-index tokens");
         report.AppendLine($"- **Bootstrap replicates:** {bootstrapReplicates:N0}");
         report.AppendLine($"- **Seed:** {seed.ToString(CultureInfo.InvariantCulture)} (SplitMix64 sampling)");
-        report.AppendLine("- **Scoring:** lexical target top-1; punctuation remains eligible as the model's top prediction; out-of-vocabulary targets count as incorrect");
+        report.AppendLine("- **Full-vocabulary top-1:** lexical target top-1 with words and punctuation both eligible as the model's top prediction");
+        report.AppendLine("- **Lexical-candidate top-1:** lexical target top-1 after excluding punctuation from the prediction candidates");
+        report.AppendLine("- **OOV handling:** out-of-vocabulary targets count as incorrect in both metrics");
         report.AppendLine("- **Pairing:** every source model for a target is evaluated at the same sampled target positions");
         report.AppendLine();
         report.AppendLine("## Globally balanced transfer");
-        AppendSummaryTable(report, balanced);
+        AppendMetricSummary(report, "Full-vocabulary top-1 (punctuation eligible)", balanced.FullVocabulary);
+        AppendMetricSummary(report, "Lexical-candidate top-1 (punctuation excluded)", balanced.LexicalCandidates);
         report.AppendLine("## Target-size-matched transfer");
-        AppendSummaryTable(report, sizeMatched);
+        AppendMetricSummary(report, "Full-vocabulary top-1 (punctuation eligible)", sizeMatched.FullVocabulary);
+        AppendMetricSummary(report, "Lexical-candidate top-1 (punctuation excluded)", sizeMatched.LexicalCandidates);
         report.AppendLine("## Bootstrap interpretation");
         report.AppendLine();
         report.AppendLine(
@@ -68,10 +75,15 @@ internal static partial class TransferInferenceRunner
         return report.ToString();
     }
 
-    private static void AppendSummaryTable(StringBuilder report, InferenceSummary summary)
+    private static void AppendMetricSummary(
+        StringBuilder report,
+        string heading,
+        InferenceMetricSummary summary)
     {
         report.AppendLine();
-        report.AppendLine("| Training source → evaluation text | Word top-1 | 95% bootstrap interval |");
+        report.AppendLine($"### {heading}");
+        report.AppendLine();
+        report.AppendLine("| Training source → evaluation text | Top-1 | 95% bootstrap interval |");
         report.AppendLine("|---|---:|---:|");
         AppendEstimate(report, "Fiction → fiction", summary.FictionToFiction);
         AppendEstimate(report, "Fiction → nonfiction", summary.FictionToNonfiction);
@@ -104,11 +116,17 @@ internal static partial class TransferInferenceRunner
 
     private static void PrintSummary(string label, InferenceSummary summary)
     {
+        PrintMetricSummary(label + " full vocabulary", summary.FullVocabulary);
+        PrintMetricSummary(label + " lexical candidates", summary.LexicalCandidates);
+    }
+
+    private static void PrintMetricSummary(
+        string label,
+        InferenceMetricSummary summary)
+    {
         Console.WriteLine(
             $"{label}: nonfiction→nonfiction {FormatPercent(summary.NonfictionToNonfiction.Value)}, " +
             $"95% CI {FormatInterval(summary.NonfictionToNonfiction.Interval)}; " +
-            $"difference vs fiction→fiction {FormatPercent(summary.SameGenreDifference.Value)}, " +
-            $"95% CI {FormatInterval(summary.SameGenreDifference.Interval)}; " +
             $"genre-match interaction {FormatPercent(summary.GenreMatchInteraction.Value)}, " +
             $"95% CI {FormatInterval(summary.GenreMatchInteraction.Interval)}");
     }
@@ -127,6 +145,23 @@ internal static partial class TransferInferenceRunner
         foreach (var (token, probability) in predictions)
         {
             if (probability > bestProbability)
+            {
+                bestToken = token;
+                bestProbability = probability;
+            }
+        }
+
+        return bestToken;
+    }
+
+    private static string GetMostLikelyWordToken(
+        IReadOnlyDictionary<string, double> predictions)
+    {
+        string bestToken = string.Empty;
+        double bestProbability = double.NegativeInfinity;
+        foreach (var (token, probability) in predictions)
+        {
+            if (IsWordToken(token) && probability > bestProbability)
             {
                 bestToken = token;
                 bestProbability = probability;
