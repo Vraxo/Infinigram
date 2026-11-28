@@ -12,62 +12,90 @@ internal static partial class TransferInferenceRunner
         int bootstrapReplicates,
         long seed)
     {
-        double fictionToFiction = GetPointEstimate(
-            results, corpora, CorpusGroup.Fiction, CorpusGroup.Fiction);
-        double fictionToNonfiction = GetPointEstimate(
-            results, corpora, CorpusGroup.Fiction, CorpusGroup.Nonfiction);
-        double nonfictionToFiction = GetPointEstimate(
-            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Fiction);
-        double nonfictionToNonfiction = GetPointEstimate(
-            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Nonfiction);
+        double ff = GetPointEstimate(
+            results, corpora, CorpusGroup.Fiction, CorpusGroup.Fiction, false);
+        double fn = GetPointEstimate(
+            results, corpora, CorpusGroup.Fiction, CorpusGroup.Nonfiction, false);
+        double nf = GetPointEstimate(
+            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Fiction, false);
+        double nn = GetPointEstimate(
+            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Nonfiction, false);
+
+        double lexicalFf = GetPointEstimate(
+            results, corpora, CorpusGroup.Fiction, CorpusGroup.Fiction, true);
+        double lexicalFn = GetPointEstimate(
+            results, corpora, CorpusGroup.Fiction, CorpusGroup.Nonfiction, true);
+        double lexicalNf = GetPointEstimate(
+            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Fiction, true);
+        double lexicalNn = GetPointEstimate(
+            results, corpora, CorpusGroup.Nonfiction, CorpusGroup.Nonfiction, true);
 
         var random = new StableRandom(unchecked((ulong)seed));
-        var ffSamples = new double[bootstrapReplicates];
-        var fnSamples = new double[bootstrapReplicates];
-        var nfSamples = new double[bootstrapReplicates];
-        var nnSamples = new double[bootstrapReplicates];
-        var diagonalSamples = new double[bootstrapReplicates];
-        var fictionTargetAdvantageSamples = new double[bootstrapReplicates];
-        var nonfictionTargetAdvantageSamples = new double[bootstrapReplicates];
-        var interactionSamples = new double[bootstrapReplicates];
+        var fullSamples = new BootstrapCellSamples(bootstrapReplicates);
+        var lexicalSamples = new BootstrapCellSamples(bootstrapReplicates);
 
         for (int replicate = 0; replicate < bootstrapReplicates; replicate++)
         {
             BootstrapReplicate sample = ResampleAllCells(
                 results, corpora, blockCount, random);
 
-            ffSamples[replicate] = sample.FictionToFiction;
-            fnSamples[replicate] = sample.FictionToNonfiction;
-            nfSamples[replicate] = sample.NonfictionToFiction;
-            nnSamples[replicate] = sample.NonfictionToNonfiction;
-            diagonalSamples[replicate] =
-                sample.NonfictionToNonfiction - sample.FictionToFiction;
-            fictionTargetAdvantageSamples[replicate] =
-                sample.NonfictionToFiction - sample.FictionToFiction;
-            nonfictionTargetAdvantageSamples[replicate] =
-                sample.NonfictionToNonfiction - sample.FictionToNonfiction;
-            interactionSamples[replicate] =
-                nonfictionTargetAdvantageSamples[replicate] -
-                fictionTargetAdvantageSamples[replicate];
+            fullSamples.Set(replicate,
+                sample.FictionToFiction,
+                sample.FictionToNonfiction,
+                sample.NonfictionToFiction,
+                sample.NonfictionToNonfiction);
+
+            lexicalSamples.Set(replicate,
+                sample.LexicalFictionToFiction,
+                sample.LexicalFictionToNonfiction,
+                sample.LexicalNonfictionToFiction,
+                sample.LexicalNonfictionToNonfiction);
         }
 
         return new InferenceSummary(
-            new Estimate(fictionToFiction, GetInterval(ffSamples)),
-            new Estimate(fictionToNonfiction, GetInterval(fnSamples)),
-            new Estimate(nonfictionToFiction, GetInterval(nfSamples)),
-            new Estimate(nonfictionToNonfiction, GetInterval(nnSamples)),
+            CreateMetricSummary(ff, fn, nf, nn, fullSamples),
+            CreateMetricSummary(
+                lexicalFf, lexicalFn, lexicalNf, lexicalNn, lexicalSamples));
+    }
+
+    private static InferenceMetricSummary CreateMetricSummary(
+        double ff,
+        double fn,
+        double nf,
+        double nn,
+        BootstrapCellSamples samples)
+    {
+        var diagonalSamples = new double[samples.Count];
+        var fictionTargetAdvantageSamples = new double[samples.Count];
+        var nonfictionTargetAdvantageSamples = new double[samples.Count];
+        var interactionSamples = new double[samples.Count];
+
+        for (int index = 0; index < samples.Count; index++)
+        {
+            diagonalSamples[index] =
+                samples.NonfictionToNonfiction[index] -
+                samples.FictionToFiction[index];
+            fictionTargetAdvantageSamples[index] =
+                samples.NonfictionToFiction[index] -
+                samples.FictionToFiction[index];
+            nonfictionTargetAdvantageSamples[index] =
+                samples.NonfictionToNonfiction[index] -
+                samples.FictionToNonfiction[index];
+            interactionSamples[index] =
+                nonfictionTargetAdvantageSamples[index] -
+                fictionTargetAdvantageSamples[index];
+        }
+
+        return new InferenceMetricSummary(
+            new Estimate(ff, GetInterval(samples.FictionToFiction)),
+            new Estimate(fn, GetInterval(samples.FictionToNonfiction)),
+            new Estimate(nf, GetInterval(samples.NonfictionToFiction)),
+            new Estimate(nn, GetInterval(samples.NonfictionToNonfiction)),
+            new Estimate(nn - ff, GetInterval(diagonalSamples)),
+            new Estimate(nf - ff, GetInterval(fictionTargetAdvantageSamples)),
+            new Estimate(nn - fn, GetInterval(nonfictionTargetAdvantageSamples)),
             new Estimate(
-                nonfictionToNonfiction - fictionToFiction,
-                GetInterval(diagonalSamples)),
-            new Estimate(
-                nonfictionToFiction - fictionToFiction,
-                GetInterval(fictionTargetAdvantageSamples)),
-            new Estimate(
-                nonfictionToNonfiction - fictionToNonfiction,
-                GetInterval(nonfictionTargetAdvantageSamples)),
-            new Estimate(
-                (nonfictionToNonfiction - fictionToNonfiction) -
-                (nonfictionToFiction - fictionToFiction),
+                (nn - fn) - (nf - ff),
                 GetInterval(interactionSamples)));
     }
 
@@ -75,7 +103,8 @@ internal static partial class TransferInferenceRunner
         PairResult[,] results,
         IReadOnlyList<CorpusData> corpora,
         CorpusGroup sourceGroup,
-        CorpusGroup targetGroup)
+        CorpusGroup targetGroup,
+        bool lexicalCandidate)
     {
         var scores = new List<double>();
         foreach (CorpusData target in corpora.Where(corpus => corpus.Group == targetGroup))
@@ -84,7 +113,10 @@ internal static partial class TransferInferenceRunner
             {
                 if (source.Index != target.Index)
                 {
-                    scores.Add(results[source.Index, target.Index].Accuracy);
+                    PairResult pair = results[source.Index, target.Index];
+                    scores.Add(lexicalCandidate
+                        ? pair.LexicalCandidateAccuracy
+                        : pair.Accuracy);
                 }
             }
         }
@@ -139,7 +171,11 @@ internal static partial class TransferInferenceRunner
             fictionTargets.FictionSources,
             nonfictionTargets.FictionSources,
             fictionTargets.NonfictionSources,
-            nonfictionTargets.NonfictionSources);
+            nonfictionTargets.NonfictionSources,
+            fictionTargets.FictionSourcesLexical,
+            nonfictionTargets.FictionSourcesLexical,
+            fictionTargets.NonfictionSourcesLexical,
+            nonfictionTargets.NonfictionSourcesLexical);
     }
 
     private static CorpusData[] ResampleBooks(
@@ -194,19 +230,20 @@ internal static partial class TransferInferenceRunner
         return weights;
     }
 
-    private static (double FictionSources, double NonfictionSources)
-        EvaluateResampledTargets(
-            PairResult[,] results,
-            IReadOnlyList<CorpusData> selectedTargets,
-            IReadOnlyList<CorpusData> fictionSources,
-            IReadOnlyList<int> fictionSourceWeights,
-            IReadOnlyList<CorpusData> nonfictionSources,
-            IReadOnlyList<int> nonfictionSourceWeights,
-            int blockCount,
-            StableRandom random)
+    private static ResampledTargetSummary EvaluateResampledTargets(
+        PairResult[,] results,
+        IReadOnlyList<CorpusData> selectedTargets,
+        IReadOnlyList<CorpusData> fictionSources,
+        IReadOnlyList<int> fictionSourceWeights,
+        IReadOnlyList<CorpusData> nonfictionSources,
+        IReadOnlyList<int> nonfictionSourceWeights,
+        int blockCount,
+        StableRandom random)
     {
         double fictionTotal = 0.0;
         double nonfictionTotal = 0.0;
+        double lexicalFictionTotal = 0.0;
+        double lexicalNonfictionTotal = 0.0;
 
         foreach (CorpusData target in selectedTargets)
         {
@@ -217,14 +254,24 @@ internal static partial class TransferInferenceRunner
             }
 
             fictionTotal += GetSourceMean(
-                results, target, fictionSources, fictionSourceWeights, selectedBlocks);
+                results, target, fictionSources, fictionSourceWeights,
+                selectedBlocks, lexicalCandidate: false);
             nonfictionTotal += GetSourceMean(
-                results, target, nonfictionSources, nonfictionSourceWeights, selectedBlocks);
+                results, target, nonfictionSources, nonfictionSourceWeights,
+                selectedBlocks, lexicalCandidate: false);
+            lexicalFictionTotal += GetSourceMean(
+                results, target, fictionSources, fictionSourceWeights,
+                selectedBlocks, lexicalCandidate: true);
+            lexicalNonfictionTotal += GetSourceMean(
+                results, target, nonfictionSources, nonfictionSourceWeights,
+                selectedBlocks, lexicalCandidate: true);
         }
 
-        return (
+        return new ResampledTargetSummary(
             fictionTotal / selectedTargets.Count,
-            nonfictionTotal / selectedTargets.Count);
+            nonfictionTotal / selectedTargets.Count,
+            lexicalFictionTotal / selectedTargets.Count,
+            lexicalNonfictionTotal / selectedTargets.Count);
     }
 
     private static double GetSourceMean(
@@ -232,7 +279,8 @@ internal static partial class TransferInferenceRunner
         CorpusData target,
         IReadOnlyList<CorpusData> sourceBooks,
         IReadOnlyList<int> sourceWeights,
-        IReadOnlyList<int> selectedBlocks)
+        IReadOnlyList<int> selectedBlocks,
+        bool lexicalCandidate)
     {
         double total = 0.0;
         int weightTotal = 0;
@@ -247,7 +295,7 @@ internal static partial class TransferInferenceRunner
             }
 
             total += weight * GetBlockAccuracy(
-                results[source.Index, target.Index], selectedBlocks);
+                results[source.Index, target.Index], selectedBlocks, lexicalCandidate);
             weightTotal += weight;
         }
 
@@ -256,7 +304,8 @@ internal static partial class TransferInferenceRunner
 
     private static double GetBlockAccuracy(
         PairResult pair,
-        IReadOnlyList<int> selectedBlocks)
+        IReadOnlyList<int> selectedBlocks,
+        bool lexicalCandidate)
     {
         double total = 0.0;
         int count = 0;
@@ -268,7 +317,10 @@ internal static partial class TransferInferenceRunner
                 continue;
             }
 
-            total += observation.Correct / (double)observation.Total;
+            int correct = lexicalCandidate
+                ? observation.CorrectLexicalCandidate
+                : observation.Correct;
+            total += correct / (double)observation.Total;
             count++;
         }
 
@@ -297,5 +349,37 @@ internal static partial class TransferInferenceRunner
         double FictionToFiction,
         double FictionToNonfiction,
         double NonfictionToFiction,
-        double NonfictionToNonfiction);
+        double NonfictionToNonfiction,
+        double LexicalFictionToFiction,
+        double LexicalFictionToNonfiction,
+        double LexicalNonfictionToFiction,
+        double LexicalNonfictionToNonfiction);
+
+    private sealed record ResampledTargetSummary(
+        double FictionSources,
+        double NonfictionSources,
+        double FictionSourcesLexical,
+        double NonfictionSourcesLexical);
+
+    private sealed class BootstrapCellSamples(int count)
+    {
+        internal int Count => FictionToFiction.Length;
+        internal double[] FictionToFiction { get; } = new double[count];
+        internal double[] FictionToNonfiction { get; } = new double[count];
+        internal double[] NonfictionToFiction { get; } = new double[count];
+        internal double[] NonfictionToNonfiction { get; } = new double[count];
+
+        internal void Set(
+            int index,
+            double fictionToFiction,
+            double fictionToNonfiction,
+            double nonfictionToFiction,
+            double nonfictionToNonfiction)
+        {
+            FictionToFiction[index] = fictionToFiction;
+            FictionToNonfiction[index] = fictionToNonfiction;
+            NonfictionToFiction[index] = nonfictionToFiction;
+            NonfictionToNonfiction[index] = nonfictionToNonfiction;
+        }
+    }
 }
