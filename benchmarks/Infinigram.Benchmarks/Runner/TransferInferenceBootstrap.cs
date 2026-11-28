@@ -145,7 +145,7 @@ internal static partial class TransferInferenceRunner
         int[] nonfictionSourceWeights = ResampleSourceWeights(
             nonfictionBooks, selectedNonfictionTargets, random);
 
-        (double FictionSources, double NonfictionSources) fictionTargets =
+        ResampledTargetSummary fictionTargets =
             EvaluateResampledTargets(
                 results,
                 selectedFictionTargets,
@@ -156,7 +156,7 @@ internal static partial class TransferInferenceRunner
                 blockCount,
                 random);
 
-        (double FictionSources, double NonfictionSources) nonfictionTargets =
+        ResampledTargetSummary nonfictionTargets =
             EvaluateResampledTargets(
                 results,
                 selectedNonfictionTargets,
