@@ -65,6 +65,14 @@ For every evaluation book, lexical target positions are sampled without replacem
 
 The report includes 95% percentile hierarchical bootstrap intervals. Each replicate resamples target books within target genre, source books within source genre (excluding self-transfer for same-genre comparisons), and contiguous target-text blocks. The block draws are shared across source models for each sampled target. The raw CSV stores per-pair block totals so the summary can be recomputed.
 
+The transfer inference reports two lexical-target top-1 metrics from the same predictions and sampled positions:
+
+- **Full-vocabulary top-1:** every learned word and punctuation token remains eligible as the next-token prediction. This preserves the original next-token metric.
+- **Lexical-candidate top-1:** punctuation candidates are excluded before selecting the most likely token. This asks which word the source model prefers when the evaluation target is known to be lexical.
+
+Both metrics receive their own paired hierarchical bootstrap intervals. The CSV stores the correct counts and accuracies for each metric per source/target pair and text block. The full-vocabulary score can be zero at context window zero when a source corpus's most frequent token is punctuation; the lexical-candidate score avoids confusing that punctuation preference with its preferred word.
+
+
 These intervals describe variability across this selected set of books and their text blocks. The corpus set has only three fiction and five nonfiction works, so the intervals do not remove confounding by author, historical period, topic, or text type and should not be treated as proof of a universal genre effect. This benchmark evaluates lexical prediction only; it does not alter production model behavior.
 
 
@@ -76,3 +84,5 @@ This holds target genre constant when measuring the relative advantage of nonfic
 
 
 The automated workflow also runs a **context-window-zero unigram control** with the same sample count and seed as the context-window-three inference run. Because sampling positions are seed-derived independently of context length, this control uses the same held-out lexical targets. Comparing the genre-match interaction between the two runs helps distinguish a source/target effect explained by unigram frequency profiles from one that depends on local context.
+
+The context-zero control must be interpreted using both metrics: the full-vocabulary score can be dominated by a punctuation unigram, while lexical-candidate top-1 isolates the most likely word. Comparing context windows across the same metric is the relevant check for whether local context contributes beyond unigram word frequencies.
